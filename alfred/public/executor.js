@@ -310,6 +310,7 @@ export function executor(helpers) {
         const row = await db(env).prepare('SELECT * FROM executions WHERE decision_id = ?').bind(input.decisionId).first();
         if (!row || row.run_id !== claims.run_id || row.status !== 'running') return response({ error: 'No active source grant.' }, 403);
         const { spec } = JSON.parse(row.snapshot);
+        if (spec.profile === NO_COST_PROFILE) return response({ error: 'The no-cost check grants only the approved file.' }, 403);
         const token = await executionToken(env, row);
         const archive = await fetch('https://api.github.com/repos/' + OWNER + '/' + spec.repo + '/tarball/' + spec.sha, {
           redirect: 'manual', signal: AbortSignal.timeout(15000),

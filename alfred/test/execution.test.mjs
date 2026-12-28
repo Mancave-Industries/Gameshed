@@ -539,3 +539,16 @@ test('workflow routes an exact no-cost owner choice away from the provider step'
   assert.equal(executionMode({ ...payload, issue: { ...payload.issue, state: 'closed' } }), 'none');
   assert.equal(executionMode({ ...payload, issue: { ...payload.issue, body: PROPOSAL + JSON.stringify({ project: 'Alfred', options: [{ ...option, execution: SPEC }] }) } }), 'paid');
 });
+
+test('a no-cost source claim cannot download a repository archive', async t => {
+  const spec = { ...SPEC, paths: ['alfred/README.md'], profile: 'no-cost-source-check', maxMicrousd: 0 };
+  const { h, approve, api } = await setup(t, { spec });
+  const decisionId = (await approve()).json.workflow.decisionId;
+  await api('/claim', { decisionId });
+  const response = await h.request('/api/executor/source', {
+    method: 'POST', body: { decisionId }, headers: { Authorization: 'Bearer ' + await h.runnerToken() },
+  });
+  assert.equal(response.status, 403);
+  assert.match(response.json.error, /only the approved file/);
+  assert.deepEqual(h.blocked, []);
+});
