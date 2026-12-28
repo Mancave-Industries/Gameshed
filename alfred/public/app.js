@@ -250,7 +250,7 @@ function executionSummary(option) {
   return el('details', { class: 'evidence' },
     el('summary', { text: 'What Alfred will do' }),
     el('p', { text: 'Work only in ' + option.execution.repo + ', run the named checks and return a review branch.' }),
-    el('p', { text: 'Maximum approved model cost: US$' + (option.execution.maxMicrousd / 1_000_000).toFixed(2) + '. No merge or deployment.' }));
+    el('p', { text: option.execution.profile === 'no-cost-source-check' ? 'Read-only source check. No model request or charge.' : 'Maximum approved model cost: US$' + (option.execution.maxMicrousd / 1_000_000).toFixed(2) + '. No merge or deployment.' }));
 }
 
 function decisionCard(workflow, preselect) {
@@ -287,7 +287,7 @@ function decisionCard(workflow, preselect) {
     discussionBody.append(el('div', { class: 'other-option' },
       el('h4', { text: option.label }),
       el('p', { text: option.detail.replace(/^Recommended\.\s*/, '') }),
-      option.execution ? el('p', { class: 'cost', text: 'One model request · US$' + (option.execution.maxMicrousd / 1_000_000).toFixed(2) + ' maximum' }) : null,
+      option.execution ? el('p', { class: 'cost', text: option.execution.profile === 'no-cost-source-check' ? 'No model request · no charge' : 'One model request · US$' + (option.execution.maxMicrousd / 1_000_000).toFixed(2) + ' maximum' }) : null,
       choose));
     choose.addEventListener('click', () => chooseWorkflow(workflow, option, status, card));
   }
@@ -303,7 +303,7 @@ function decisionCard(workflow, preselect) {
       el('details', { class: 'evidence' },
         el('summary', { text: 'Implementation details' }),
         el('p', { text: selected.detail.replace(/^Recommended\.\s*/, '') })),
-      selected.execution ? el('p', { class: 'cost', text: 'One model request · US$' + (selected.execution.maxMicrousd / 1_000_000).toFixed(2) + ' maximum' }) : null,
+      selected.execution ? el('p', { class: 'cost', text: selected.execution.profile === 'no-cost-source-check' ? 'No model request · no charge' : 'One model request · US$' + (selected.execution.maxMicrousd / 1_000_000).toFixed(2) + ' maximum' }) : null,
       executionSummary(selected)),
     workflow.status === 'deferred'
       ? el('p', { class: 'muted small', text: 'You put this off earlier. It is still waiting.' })

@@ -1,4 +1,4 @@
-import { executionSpec, nextProposal, validateOutput, MAX_SOURCE_BYTES } from './execution-policy.js';
+import { executionSpec, nextProposal, validateOutput, MAX_SOURCE_BYTES, NO_COST_PROFILE, noCostSourceEvidence } from './execution-policy.js';
 
 const OWNER = 'Mancave-Industries';
 const OWNER_ID = 287470662;
@@ -99,7 +99,7 @@ export function executor(helpers) {
   }
   async function queue(env, token, issue, state, option) {
     const spec = executionSpec(option.execution);
-    if (!spec || !state.decisionId) return;
+    if (!spec || !state.decisionId || (spec.profile === NO_COST_PROFILE && state.project !== 'Alfred')) return;
     const snapshot = JSON.stringify({ body: issue.body, spec, option: option.id, label: option.label, detail: option.detail, project: state.project, title: state.title });
     const id = String(state.decisionId);
     await db(env).prepare('INSERT OR IGNORE INTO executions (decision_id, issue_number, snapshot, credential, status, expires_at, heartbeat_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -244,14 +244,26 @@ export function executor(helpers) {
       await db(env).prepare('UPDATE executions SET status = ?, result = ? WHERE decision_id = ?').bind('blocked', result, row.decision_id).run();
       return response({ status: 'blocked' });
     }
-    if (input.phase !== 'result') return response({ error: 'Unknown runner phase.' }, 400);
     const snapshot = JSON.parse(row.snapshot);
+    const noCost = snapshot.spec.profile === NO_COST_PROFILE;
+    if (input.phase !== (noCost ? 'no-cost-result' : 'result')) return response({ error: 'Unknown runner phase.' }, 400);
     const { issue, state } = await current(token, row.issue_number);
     if (issue.body !== snapshot.body || state.decisionId !== row.decision_id || !['running', 'checking', 'completed', 'verifying', 'verified'].includes(state.status)) throw new Error('Scope changed during the run.');
-    const output = validateOutput(input.output, snapshot.spec);
-    if (!input.evidence || input.evidence.profile !== snapshot.spec.profile || input.evidence.sourceSha !== snapshot.spec.sha ||
-        input.evidence.passed !== true || !/^[A-Za-z0-9_-]{43}$/.test(input.evidence.outputHash ?? '') ||
-        input.evidence.outputHash !== await sha256(JSON.stringify(output))) throw new Error('Independent verification evidence is missing.');
+    let output;
+    if (noCost) {
+      const expected = await noCostSourceEvidence(row.decision_id, snapshot.spec, await source(token, snapshot.spec));
+      if (!input.evidence || Object.keys(input.evidence).length !== Object.keys(expected).length ||
+          !Object.entries(expected).every(([key, value]) => input.evidence[key] === value)) {
+        throw new Error('No-cost source evidence did not match the pinned source.');
+      }
+      output = { result: 'Verified ' + expected.path + ' at ' + expected.sourceSha + ' (' + expected.bytes +
+        ' bytes, SHA-256 ' + expected.digest + '). The runner used ordinary code with no model request.', files: [] };
+    } else {
+      output = validateOutput(input.output, snapshot.spec);
+      if (!input.evidence || input.evidence.profile !== snapshot.spec.profile || input.evidence.sourceSha !== snapshot.spec.sha ||
+          input.evidence.passed !== true || !/^[A-Za-z0-9_-]{43}$/.test(input.evidence.outputHash ?? '') ||
+          input.evidence.outputHash !== await sha256(JSON.stringify(output))) throw new Error('Independent verification evidence is missing.');
+    }
     if (row.output && row.output !== JSON.stringify(output)) throw new Error('A retry changed the generated output.');
     const locked = await db(env).prepare('UPDATE executions SET status = ?, output = ?, heartbeat_at = ? WHERE decision_id = ? AND (status = ? OR (status = ? AND heartbeat_at < ?)) RETURNING decision_id')
       .bind('verifying', JSON.stringify(output), Date.now(), row.decision_id, 'running', 'verifying', Date.now() - 60000).first();
@@ -260,14 +272,15 @@ export function executor(helpers) {
     const facts = output.files.length
       ? 'Verified facts: Alfred loaded the existing approved source files before execution. The original and changed files both passed the approved checks. Changed files: ' + output.files.map(f => f.path).join(', ') + '.\n\nClaude’s findings (not independently fact-checked):\n'
       : 'Claude’s findings (not independently fact-checked):\n';
-    const result = (facts + output.result + '\n\nChecked against source ' + snapshot.spec.sha + '. ' +
+    const runUrl = 'https://github.com/' + OWNER + '/Gameshed/actions/runs/' + claims.run_id;
+    const result = noCost ? output.result + '\nSource: ' + publication.url + '\nRunner: ' + runUrl : (facts + output.result + '\n\nChecked against source ' + snapshot.spec.sha + '. ' +
       (snapshot.spec.profile === 'source-review' ? 'Source and report format checked; factual accuracy still needs human review.' : 'The original and changed code passed the approved checks in a network-disabled container. Changes are on an isolated review branch.') +
       '\nEvidence: ' + publication.url + '\nRunner: https://github.com/' + OWNER + '/Gameshed/actions/runs/' + claims.run_id +
       '\nNext: review the result and the suggested next decision in Alfred. Nothing was merged or deployed.').slice(0, 4000);
     await event(token, row.issue_number, { type: 'completed', decisionId: row.decision_id, result });
     await event(token, row.issue_number, { type: 'verifying', decisionId: row.decision_id });
     await event(token, row.issue_number, { type: 'verified', decisionId: row.decision_id, by: 'alfred', result: 'Runner checks and GitHub read-back passed. This verifies only the approved automated checks; owner acceptance remains separate.' });
-    await next(token, env, row, output, publication);
+    if (!noCost) await next(token, env, row, output, publication);
     await db(env).prepare('UPDATE executions SET status = ?, result = ?, published_sha = ? WHERE decision_id = ?')
       .bind('verified', result, publication.sha, row.decision_id).run();
     return response({ status: 'verified' });
