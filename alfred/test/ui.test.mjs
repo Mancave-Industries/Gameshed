@@ -427,3 +427,24 @@ test('the instruction box explains automatic safe build routing and voice can di
   assert.equal(h.anthropicCalls.length, 0);
   assert.deepEqual(errors, []);
 });
+
+test('digital operations on iPhone renders actual response fields and filters issues', { skip: !playwright }, async t=>{
+  const {page}=await open(t);
+  const known={checkedAt:'2027-01-02T01:00:00Z',today:'2027-01-02',entries:[
+    {id:'quyptick',name:'QUYPTICK',status:'warn',repoUrl:'https://github.com/Mancave-Industries/Quyptick',url:'https://mancaveindustries.store/Quyptick/',checks:[{label:'Content buffer',status:'warn',detail:'22 contiguous future dates.'}],daily:{today:'2027-01-02',reserve:22,through:'2027-01-24',archive:2}},
+    {id:'shed',name:'Game Shed',status:'pass',repoUrl:'https://github.com/Mancave-Industries/Gameshed',checks:[]},
+    {id:'deceivers',name:'Deceivers',status:'held',repoUrl:'https://github.com/Mancave-Industries/Deceivers',checks:[]}
+  ]};
+  await page.route('**/api/digital-health',route=>route.fulfill({json:known}));
+  await page.getByRole('link',{name:'Digital operations →'}).click();
+  await page.getByText('22 future puzzles',{exact:true}).waitFor();
+  assert.equal(await page.locator('#digital-products article').count(),3);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.getByRole('button',{name:'Issues only'}).click();
+  assert.equal(await page.locator('#digital-products article').count(),1);
+  assert.equal(await page.locator('#digital-products h3').textContent(),'QUYPTICK');
+  await page.getByRole('button',{name:'Refresh'}).click();
+  await page.getByRole('button',{name:'Refresh'}).waitFor();
+  assert.equal(await page.locator('#digital-products article').count(),1);
+  await shot(page,'digital-operations');
+});
