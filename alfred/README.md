@@ -121,3 +121,18 @@ and expiry. A future handoff can pass a GitHub issue number and approved run
 ID to that workflow, then read the evidence and draft PR back from GitHub.
 Activation and each chargeable run require separate approval. The preview app
 has permissions for GitHub reads and issue writes only.
+
+## Digital operations
+
+Open **Digital operations** from the signed-in workspace. The separate view
+uses authenticated, read-only `GET /api/digital-health`. It checks fixed public
+product URLs, the latest main-branch Actions run using existing permissions,
+and the live QUYPTICK calendar against the current Europe/London date. It
+counts contiguous future dates (minimum 30, target 42), checks today's,
+oldest and last scheduled grid files, and counts archive dates. The receipt is
+build evidence, not today's clock. Held products remain explicitly held.
+A check is not a full release audit: missing access or missing evidence must
+not be reported as healthy. No writes, paid inference, new credentials,
+auto-deploys or background polling are introduced. To extend, add a verified
+target to digital-health.js and its offline fixture tests; only publish
+through the existing isolated preview workflow.

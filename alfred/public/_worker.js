@@ -1,3 +1,4 @@
+import { digitalHealth } from './digital-health.js';
 import { executor } from './executor.js';
 import { executionSpec } from './execution-policy.js';
 const OWNER = 'Mancave-Industries';
@@ -12,7 +13,7 @@ const BROWSER_SESSION_TTL = 180 * 24 * 60 * 60;
 const CHAT_ACCESS_TTL = 6 * 60 * 60;
 const CHAT_REFRESH_TTL = BROWSER_SESSION_TTL;
 const ACCESS_REFRESH_SKEW = 60_000;
-const ASSETS = new Set(['/', '/index.html', '/app.js', '/project-brief.js', '/styles.css']);
+const ASSETS = new Set(['/', '/index.html', '/app.js', '/project-brief.js', '/styles.css', '/digital.html', '/digital.js']);
 const encoder = new TextEncoder();
 
 const PROJECTS = [
@@ -1851,6 +1852,10 @@ async function route(request, env, ctx) {
     const token = await session(request, env);
     if (token) await execution.monitor(env, token);
     return token ? workspace(token, env) : json({ error: 'Sign in with GitHub to talk to Alfred.' }, 401);
+  }
+  if (path === '/api/digital-health' && isRead) {
+    const token = await session(request, env);
+    return token ? json(await digitalHealth({ github, token })) : json({ error: 'Sign in to Alfred to view digital operations.' }, 401);
   }
   if (path === '/api/dashboard' && isRead) {
     const token = await session(request, env);
