@@ -77,12 +77,18 @@ jobs:
       - name: Confirm this exact choice includes an executable grant
         id: approval
         run: node alfred/runner/trigger-gate.mjs
+      - name: Verify the exact approved source without a provider
+        if: steps.approval.outputs.mode == 'no-cost'
+        env:
+          ALFRED_ORIGIN: https://review.alfred-control-centre-1395042959.pages.dev
+          ALFRED_NO_COST_CHECK: '1'
+        run: node alfred/runner/run.mjs
       - name: Execute only the exact approved bounded task
-        if: steps.approval.outputs.executable == 'true'
+        if: steps.approval.outputs.mode == 'paid'
         env:
           ALFRED_ORIGIN: https://review.alfred-control-centre-1395042959.pages.dev
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: node alfred/runner/run.mjs
       - name: Finish ordinary decisions without starting Claude
-        if: steps.approval.outputs.executable != 'true'
+        if: steps.approval.outputs.mode == 'none'
         run: echo 'No executable grant selected; this workflow ends successfully without inference.'

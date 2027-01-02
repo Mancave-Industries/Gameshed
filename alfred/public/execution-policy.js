@@ -4,7 +4,9 @@ export const MODEL = 'claude-haiku-4-5-20251001';
 export const MAX_OUTPUT = 8192;
 export const MAX_SOURCE_BYTES = 60000;
 export const REPOS = new Set(['Gameshed', 'Deceivers', 'Science_Budy', 'MANCAVE-INDUSTRIES.github.io', 'risk-assessment-songbook']);
-export const PROFILES = new Set(['alfred-node', 'node-tests', 'source-review']);
+export const NO_COST_PROFILE = 'no-cost-source-check';
+export const NO_COST_PATH = 'alfred/README.md';
+export const PROFILES = new Set(['alfred-node', 'node-tests', 'source-review', NO_COST_PROFILE]);
 export function safePath(path) {
   return typeof path === 'string' && /^[A-Za-z0-9_/-][A-Za-z0-9_. /-]{0,179}$/.test(path) &&
     !path.split('/').some(p => !p || p === '.' || p === '..' || p.startsWith('.')) &&
@@ -16,7 +18,23 @@ export function executionSpec(value) {
       !value.paths.every(safePath) || new Set(value.paths).size !== value.paths.length ||
       !PROFILES.has(value.profile) || (value.profile === 'alfred-node' && value.repo !== 'Gameshed') ||
       !Number.isSafeInteger(value.maxMicrousd) || value.maxMicrousd < 0 || value.maxMicrousd > 750000) return null;
+  if (value.profile === NO_COST_PROFILE && (value.repo !== 'Gameshed' || value.maxMicrousd !== 0 ||
+      value.paths.length !== 1 || value.paths[0] !== NO_COST_PATH)) return null;
   return { repo: value.repo, sha: value.sha, paths: [...value.paths].sort(), profile: value.profile, maxMicrousd: value.maxMicrousd };
+}
+
+export async function noCostSourceEvidence(decisionId, value, files) {
+  const spec = executionSpec(value);
+  if (!Number.isSafeInteger(decisionId) || decisionId < 1 || spec?.profile !== NO_COST_PROFILE ||
+      !Array.isArray(files) || files.length !== 1 || files[0]?.path !== NO_COST_PATH ||
+      typeof files[0].content !== 'string' || !files[0].content) {
+    throw new Error('Invalid approved no-cost source.');
+  }
+  const bytes = new TextEncoder().encode(files[0].content);
+  if (bytes.length > MAX_SOURCE_BYTES) throw new Error('Approved source exceeds the verifier limit.');
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return { decisionId, sourceSha: spec.sha, path: NO_COST_PATH, bytes: bytes.length,
+    digest: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') };
 }
 export function validateOutput(output, spec) {
   if (!output || typeof output.result !== 'string' || !output.result.trim() || output.result.length > 2400 ||

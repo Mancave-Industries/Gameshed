@@ -1,5 +1,5 @@
 import { executor } from './executor.js';
-import { executionSpec } from './execution-policy.js';
+import { executionSpec, NO_COST_PROFILE } from './execution-policy.js';
 const OWNER = 'Mancave-Industries';
 const OWNER_ID = 287470662;
 const CHOICES = new Set(['YES', 'NO', 'DEFER']);
@@ -726,7 +726,8 @@ async function chooseWorkflow(request, token, number, env) {
     if (JSON.stringify(input.execution) !== JSON.stringify(option.execution) || input.confirmCostMicrousd !== spec.maxMicrousd) {
       return json({ error: 'Review the exact task and its US dollar spending ceiling before approving.' }, 409);
     }
-    if (!spec.maxMicrousd) return json({ error: 'Claude execution requires an explicit positive spending ceiling. Use the no-cost test instead.' }, 409);
+    if (spec.profile === NO_COST_PROFILE && proposal.project !== 'Alfred') return json({ error: 'The no-cost source check is limited to Alfred.' }, 409);
+    if (!spec.maxMicrousd && spec.profile !== NO_COST_PROFILE) return json({ error: 'Claude execution requires an explicit positive spending ceiling. Use the no-cost test instead.' }, 409);
   }
   const current = await workflowState(token, proposal);
   if (current.choice === option?.id || (current.status === 'deferred' && !option)) {

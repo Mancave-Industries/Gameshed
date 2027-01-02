@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHarness, liveFixtures } from './harness.mjs';
 import { executionSpec, safePath } from '../public/execution-policy.js';
-import { generate, run, verifyInContainer } from '../runner/run.mjs';
+import { generate, run, verifyInContainer, runNoCostSourceCheck } from '../runner/run.mjs';
 
 const EVENT = '<!-- alfred-workflow-event:v1 -->\n';
 const PROPOSAL = '<!-- alfred-workflow:v1 -->\n';
@@ -15,7 +15,7 @@ const NEXT = { title: 'Choose the next check', summary: 'The small draft fix pas
   options: [{ id: 'review', label: 'Review the draft', detail: 'Recommended. Inspect the draft before any release.' }, { id: 'extend', label: 'Extend the test', detail: 'Prepare a broader test before considering release.' }] };
 async function setup(t, { spec = SPEC, enabled = true } = {}) {
   const repos = liveFixtures();
-  repos.Gameshed.sources = { 'value.js': 'export const value = 1;\n' };
+  repos.Gameshed.sources = { 'value.js': 'export const value = 1;\n', 'alfred/README.md': 'Synthetic Alfred source.\n' };
   const issue = repos.Gameshed.issues[2];
   const proposal = JSON.parse(issue.body.slice(PROPOSAL.length));
   proposal.project = 'Alfred';
@@ -486,4 +486,69 @@ test('generation reports safe distinct phases, tracks inference attempts and nev
     assert.equal(h.comments(4).filter(c => c.body.includes('"type":"completed"')).length, 0);
     h.restore();
   }
+});
+
+test('no-cost approval returns independently verified source evidence once', async t => {
+  const spec = { ...SPEC, paths: ['alfred/README.md'], profile: 'no-cost-source-check', maxMicrousd: 0 };
+  const { h, session, approve, api } = await setup(t, { spec });
+  const approval = await approve();
+  assert.equal(approval.status, 200);
+  const decisionId = approval.json.workflow.decisionId;
+  const before = h.repos.Gameshed.issues.length;
+  const evidence = await runNoCostSourceCheck({ decisionId, api });
+  assert.equal(evidence.sourceSha, spec.sha);
+  assert.equal(evidence.path, 'alfred/README.md');
+  assert.match(evidence.digest, /^[a-f0-9]{64}$/);
+  const workspace = await h.request('/api/workspace', { session });
+  const item = workspace.json.workflows.find(x => x.number === 4);
+  assert.equal(item.status, 'verified');
+  assert.match(item.result, /no model request/);
+  assert.match(item.result, new RegExp(evidence.digest));
+  assert.doesNotMatch(item.result, /Synthetic Alfred source/);
+  assert.equal(h.repos.Gameshed.issues.length, before);
+  await assert.rejects(api('/claim', { decisionId }), /already been consumed/);
+  await api('/finish', { decisionId, phase: 'no-cost-result', evidence });
+  assert.equal(h.comments(4).filter(c => c.body.includes('"type":"completed"')).length, 1);
+  assert.deepEqual(h.blocked, []);
+});
+
+test('no-cost result requires the matching decision, revision and independently checked digest', async t => {
+  const spec = { ...SPEC, paths: ['alfred/README.md'], profile: 'no-cost-source-check', maxMicrousd: 0 };
+  const { h, approve, api } = await setup(t, { spec });
+  const decisionId = (await approve()).json.workflow.decisionId;
+  await assert.rejects(runNoCostSourceCheck({ decisionId, api: (route, body) => {
+    return api(route, route === '/finish' ? { ...body, evidence: { ...body.evidence, digest: '0'.repeat(64) } } : body);
+  } }));
+  assert.equal(h.comments(4).filter(c => c.body.includes('"type":"completed"')).length, 0);
+});
+
+test('workflow routes an exact no-cost owner choice away from the provider step', async () => {
+  const { executionMode } = await import('../runner/trigger-gate.mjs');
+  const spec = { ...SPEC, paths: ['alfred/README.md'], profile: 'no-cost-source-check', maxMicrousd: 0 };
+  const owner = { id: 287470662 };
+  const option = { id: 'check', label: 'Check the source', detail: 'Verify one document', execution: spec };
+  const choice = { type: 'choice', option: option.id, label: option.label, detail: option.detail };
+  const payload = {
+    repository: { full_name: 'Mancave-Industries/Gameshed' },
+    issue: { state: 'open', user: owner, body: PROPOSAL + JSON.stringify({ project: 'Alfred', options: [option] }) },
+    comment: { user: owner, body: EVENT + JSON.stringify(choice) },
+  };
+  assert.equal(executionMode(payload), 'no-cost');
+  assert.equal(executionMode({ ...payload, comment: { ...payload.comment, user: { id: 1 } } }), 'none');
+  assert.equal(executionMode({ ...payload, comment: { ...payload.comment, body: EVENT + JSON.stringify({ ...choice, detail: 'different' }) } }), 'none');
+  assert.equal(executionMode({ ...payload, issue: { ...payload.issue, state: 'closed' } }), 'none');
+  assert.equal(executionMode({ ...payload, issue: { ...payload.issue, body: PROPOSAL + JSON.stringify({ project: 'Alfred', options: [{ ...option, execution: SPEC }] }) } }), 'paid');
+});
+
+test('a no-cost source claim cannot download a repository archive', async t => {
+  const spec = { ...SPEC, paths: ['alfred/README.md'], profile: 'no-cost-source-check', maxMicrousd: 0 };
+  const { h, approve, api } = await setup(t, { spec });
+  const decisionId = (await approve()).json.workflow.decisionId;
+  await api('/claim', { decisionId });
+  const response = await h.request('/api/executor/source', {
+    method: 'POST', body: { decisionId }, headers: { Authorization: 'Bearer ' + await h.runnerToken() },
+  });
+  assert.equal(response.status, 403);
+  assert.match(response.json.error, /only the approved file/);
+  assert.deepEqual(h.blocked, []);
 });
