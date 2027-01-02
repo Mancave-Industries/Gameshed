@@ -249,7 +249,9 @@ function executionSummary(option) {
   if (!option.execution) return null;
   return el('details', { class: 'evidence' },
     el('summary', { text: 'What Alfred will do' }),
-    el('p', { text: 'Work only in ' + option.execution.repo + ', run the named checks and return a review branch.' }),
+    el('p', { text: option.execution.profile === 'no-cost-source-check'
+      ? 'Read only alfred/README.md at the approved Gameshed revision and return the revision, byte count and SHA-256 digest. No branch is created.'
+      : 'Work only in ' + option.execution.repo + ', run the named checks and return a review branch.' }),
     el('p', { text: option.execution.profile === 'no-cost-source-check' ? 'Read-only source check. No model request or charge.' : 'Maximum approved model cost: US$' + (option.execution.maxMicrousd / 1_000_000).toFixed(2) + '. No merge or deployment.' }));
 }
 
